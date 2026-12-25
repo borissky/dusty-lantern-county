@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Dusty Lantern County — Tow Truck Open World</title>
+<style>html,body{margin:0;height:100%;background:#1b2a4a;overflow:hidden;font-family:Georgia,serif}canvas{display:block;width:100vw;height:100vh}</style></head>
+<body><canvas id="c" width="1280" height="720"></canvas>
+<script>
+// Dusty Lantern County: an original open-world tow-truck rescue game.
+// Walk the county, hop in your tow truck, follow the golden route on the
+// minimap, fix stranded cars at landmarks, earn coins, watch your fuel.
+const cv=document.getElementById('c'),x=cv.getContext('2d');
+const W=1280,H=720,WORLD=3600;
+const keys={};let mouse={x:0,y:0,down:false};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key===' ')e.preventDefault()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+cv.addEventListener('mousemove',e=>{mouse.x=e.clientX;mouse.y=e.clientY});
+cv.addEventListener('mousedown',()=>mouse.down=true);
+addEventListener('mouseup',()=>mouse.down=false);
+// Deterministic county layout so every visit is the same beloved place.
+let seed=66;const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;return seed/2147483648};
+const towns=[
+ {name:'Lantern Falls',x:700,y:700,c:'#e4572e',icon:'🏮'},
+ {name:'Pie Town Diner',x:2900,y:650,c:'#f2a541',icon:'🥧'},
+ {name:'Cactus Junction',x:650,y:2950,c:'#2a9d8f',icon:'🌵'},
+ {name:'Starlight Motel',x:2950,y:2900,c:'#7b5ea7',icon:'⭐'},
+ {name:'Old Mill Bridge',x:1800,y:1750,c:'#4a7ebb',icon:'🌉'},
+ {name:'Route 9 Garage',x:1800,y:650,c:'#c0392b',icon:'🔧'}];
+const roads=[[700,700,1800,650],[1800,650,2900,650],[700,700,650,2950],[650,2950,2950,2900],
+ [2900,650,2950,2900],[700,700,1800,1750],[1800,1750,2900,650],[1800,1750,650,2950],
+ [1800,1750,2950,2900],[1800,650,1800,1750]];
+const trees=[],rocks=[],houses=[],cacti=[];
+for(let i=0;i<260;i++)trees.push({x:rnd()*WORLD,y:rnd()*WORLD,s:.7+rnd()*.9});
+for(let i=0;i<90;i++)rocks.push({x:rnd()*WORLD,y:rnd()*WORLD,s:.5+rnd()});
+for(let i=0;i<70;i++)cacti.push({x:rnd()*WORLD,y:rnd()*WORLD,s:.6+rnd()*.8});
+towns.forEach(t=>{for(let i=0;i<9;i++)houses.push({x:t.x+(rnd()-.5)*420,y:t.y+(rnd()-.5)*340,
+ w:54+rnd()*40,h:44+rnd()*30,c:['#f4e1c1','#e8b4b8','#a8dadc','#f1fa8c','#ffb4a2'][i%5],town:t.name})});
+const jobs=[
+ {x:1050,y:900,car:'#e63946',what:'Flat tire — needs a spare',pay:40},
+ {x:2400,y:1100,car:'#457b9d',what:'Dead battery — jump start',pay:55},
+ {x:1200,y:2400,car:'#f4a261',what:'Overheated radiator',pay:70},
+ {x:2550,y:2250,car:'#2a9d8f',what:'Out of gas on the ridge',pay:60},
+ {x:1800,y:1500,car:'#9b5de5',what:'Brake light out at the bridge',pay:45}];
+let jobIdx=0,done=0,coins=25,fuel=100,msg='Welcome to Dusty Lantern County!',msgT=0;
+let mode='title',time=0,dayT=.35;
+const hero={x:760,y:820,a:0,speed:0,inTruck:false};
+const truck={x:830,y:820,a:0,speed:0};
+const npcs=[];for(let i=0;i<14;i++)npcs.push({x:rnd()*WORLD,y:rnd()*WORLD,a:rnd()*6.28,
+ c:['#e4572e','#2a9d8f','#f2a541','#7b5ea7'][i%4],t:rnd()*9});
+const clouds=[];for(let i=0;i<26;i++)clouds.push({x:rnd()*WORLD,y:rnd()*WORLD,s:60+rnd()*120});
+const birds=[];for(let i=0;i<18;i++)birds.push({x:rnd()*WORLD,y:rnd()*WORLD,p:rnd()*9});
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function cam(){const p=hero.inTruck?truck:hero;
+ return{x:Math.max(0,Math.min(WORLD-W,p.x-W/2)),y:Math.max(0,Math.min(WORLD-H,p.y-H/2))}}
+function say(s){msg=s;msgT=4}
+function update(dt){
+ time+=dt;dayT=(dayT+dt/240)%1;if(msgT>0)msgT-=dt;
+ if(mode==='title'){if(keys['enter']||mouse.down){mode='play';say('Job 1: '+jobs[0].what+' — follow the gold route!')}return}
+ const p=hero.inTruck?truck:hero;
+ let ax=(keys['d']||keys['arrowright']?1:0)-(keys['a']||keys['arrowleft']?1:0);
+ let ay=(keys['s']||keys['arrowdown']?1:0)-(keys['w']||keys['arrowup']?1:0);
+ if(hero.inTruck){
+   if(ay)p.speed+= -ay*260*dt; p.speed*=Math.pow(.35,dt);
+   if(ax&&Math.abs(p.speed)>8)p.a+=ax*dt*2.2*Math.sign(p.speed);
+   p.x+=Math.cos(p.a)*p.speed*dt;p.y+=Math.sin(p.a)*p.speed*dt;
+   fuel=Math.max(0,fuel-Math.abs(p.speed)*dt*.012);
+   if(fuel<=0){p.speed=0;say('Out of fuel! Walk to a town pump (E near a town).')}
+   hero.x=p.x;hero.y=p.y;
+ }else{
+   const sp=(keys['shift']?300:185);
+   if(ax||ay){const m=Math.hypot(ax,ay);p.x+=ax/m*sp*dt;p.y+=ay/m*sp*dt;p.a=Math.atan2(ay,ax)}
+ }
+ p.x=Math.max(30,Math.min(WORLD-30,p.x));p.y=Math.max(30,Math.min(WORLD-30,p.y));
+ if(keys['e']){keys['e']=false;
+   if(hero.inTruck){hero.inTruck=false;hero.x=truck.x+44;hero.y=truck.y;say('On foot. E near the truck to drive.')}
+   else if(dist(hero,truck)<80){hero.inTruck=true;say('In the tow truck! W/S drive, A/D steer.')}
+   else{const t=towns.find(t=>dist(hero,t)<190);
+     if(t&&coins>=10){coins-=10;fuel=100;say('Filled up at '+t.name+' (-10 coins)')}
+     else if(t)say(t.name+': need 10 coins for fuel. Fix a car first!')}}
+ const job=jobs[jobIdx];
+ if(job&&dist(p,job)<95&&Math.abs(truck.speed)<25){
+   if(keys[' ']||mouse.down){job.fix=(job.fix||0)+dt;
+     if(job.fix>1.6){coins+=job.pay;done++;say('Fixed! +'+job.pay+' coins. '+(jobs[jobIdx+1]?'Next: '+jobs[jobIdx+1].what:'County saved!'));jobIdx++}}
+   else say('Hold SPACE / click to fix: '+job.what)}
+ npcs.forEach(n=>{n.t-=dt;if(n.t<0){n.a=rnd()*6.28;n.t=2+rnd()*4}
+   n.x+=Math.cos(n.a)*42*dt;n.y+=Math.sin(n.a)*42*dt;
+   n.x=Math.max(40,Math.min(WORLD-40,n.x));n.y=Math.max(40,Math.min(WORLD-40,n.y))});
+ birds.forEach(b=>{b.x+=55*dt;b.y+=Math.sin(time*2+b.p)*18*dt;if(b.x>WORLD)b.x=0});
+ if(done>=jobs.length)mode='win';
+}
+function rr(a,b,w,h,r){x.beginPath();x.roundRect(a,b,w,h,r);x.fill()}
+function drawCar(px,py,a,c,label,truckBody){
+ x.save();x.translate(px,py);x.rotate(a);
+ x.fillStyle='rgba(0,0,0,.25)';rr(-34,-14,72,34,10);
+ x.fillStyle=c;rr(-36,-17,72,34,10);
+ x.fillStyle='#20304d';rr(-12,-13,30,26,6);
+ x.fillStyle='#ffe9a8';x.fillRect(32,-13,5,8);x.fillRect(32,5,5,8);
+ x.fillStyle='#111';[[-24,-19],[20,-19],[-24,13],[20,13]].forEach(w=>rr(w[0],w[1],15,7,3));
+ if(truckBody){x.fillStyle='#f7f3e8';rr(-36,-15,20,30,4);
+   x.strokeStyle='#333';x.lineWidth=4;x.beginPath();x.moveTo(-18,0);x.lineTo(-44,0);x.stroke();
+   x.fillStyle='#e4572e';x.font='bold 11px Georgia';x.fillText('TOW',-34,4)}
+ x.restore();
+ if(label){x.font='bold 15px Georgia';x.textAlign='center';
+   x.fillStyle='rgba(20,25,45,.75)';rr(px-70,py-52,140,24,12);
+   x.fillStyle='#fff';x.fillText(label,px,py-35)}}
+function drawHero(px,py){
+ x.save();x.translate(px,py);
+ x.fillStyle='rgba(0,0,0,.3)';x.beginPath();x.ellipse(0,16,16,6,0,0,7);x.fill();
+ const bob=Math.sin(time*10)*2;
+ x.fillStyle='#2a5d8f';rr(-9,-2+bob*.3,8,20,4);rr(2,-2-bob*.3,8,20,4);
+ x.fillStyle='#e4572e';rr(-13,-26+bob*.3,26,27,8);
+ x.fillStyle='#f2c49b';x.beginPath();x.arc(0,-36+bob*.3,11,0,7);x.fill();
+ x.fillStyle='#8a5a2b';x.beginPath();x.ellipse(0,-43+bob*.3,19,6,0,0,7);x.fill();rr(-10,-54+bob*.3,20,12,5);
+ x.restore();
+ x.font='bold 14px Georgia';x.textAlign='center';x.fillStyle='rgba(20,25,45,.75)';
+ rr(px-34,py-82,68,22,11);x.fillStyle='#ffd166';x.fillText('YOU',px,py-67)}
+function draw(){
+ const c=cam(),dusk=Math.max(0,Math.sin(dayT*6.28))*.25;
+ const g=x.createLinearGradient(0,0,0,H);
+ g.addColorStop(0,'#8ecb6e');g.addColorStop(1,'#5da24e');x.fillStyle=g;x.fillRect(0,0,W,H);
+ // meadow patches
+ for(let i=0;i<40;i++){const px=((i*733)%WORLD)-c.x,py=((i*1093)%WORLD)-c.y;
+   if(px>-200&&px<W+200&&py>-200&&py<H+200){x.fillStyle=i%2?'rgba(255,240,170,.16)':'rgba(40,110,60,.18)';
+   x.beginPath();x.ellipse(px,py,150,70,i,0,7);x.fill()}}
+ // river
+ x.strokeStyle='#57b8d6';x.lineWidth=64;x.lineCap='round';x.beginPath();
+ for(let i=0;i<=20;i++){const px=i*WORLD/20-c.x,py=1750+Math.sin(i*1.3)*260-c.y;
+   i?x.lineTo(px,py):x.moveTo(px,py)}x.stroke();
+ x.strokeStyle='rgba(255,255,255,.5)';x.lineWidth=5;x.stroke();
+ // roads + golden route to current job
+ roads.forEach(r=>{x.strokeStyle='#8a6f4d';x.lineWidth=42;x.beginPath();
+   x.moveTo(r[0]-c.x,r[1]-c.y);x.lineTo(r[2]-c.x,r[3]-c.y);x.stroke();
+   x.strokeStyle='#f7e8b0';x.lineWidth=3;x.setLineDash([22,20]);x.beginPath();
+   x.moveTo(r[0]-c.x,r[1]-c.y);x.lineTo(r[2]-c.x,r[3]-c.y);x.stroke();x.setLineDash([])});
+ const job=jobs[jobIdx],p=hero.inTruck?truck:hero;
+ if(job&&mode==='play'){x.strokeStyle='rgba(255,190,40,.9)';x.lineWidth=6;x.setLineDash([4,16]);
+   x.beginPath();x.moveTo(p.x-c.x,p.y-c.y);x.lineTo(job.x-c.x,job.y-c.y);x.stroke();x.setLineDash([]);
+   const pu=1+Math.sin(time*5)*.18;x.fillStyle='#ffb703';
+   x.beginPath();x.arc(job.x-c.x,job.y-c.y-70,20*pu,0,7);x.fill();
+   x.fillStyle='#7a4a00';x.font='bold 24px Georgia';x.textAlign='center';
+   x.fillText('!',job.x-c.x,job.y-c.y-62)}
+ houses.forEach(h=>{const px=h.x-c.x,py=h.y-c.y;if(px<-90||py<-90||px>W+90||py>H+90)return;
+   x.fillStyle='rgba(0,0,0,.2)';rr(px-h.w/2+4,py-h.h/2+6,h.w,h.h,4);
+   x.fillStyle=h.c;rr(px-h.w/2,py-h.h/2,h.w,h.h,4);
+   x.fillStyle='#a44a3f';x.beginPath();x.moveTo(px-h.w/2-5,py-h.h/2);x.lineTo(px,py-h.h/2-24);
+   x.lineTo(px+h.w/2+5,py-h.h/2);x.closePath();x.fill();
+   x.fillStyle='#ffe9a8';x.fillRect(px-14,py-8,10,12);x.fillRect(px+6,py-8,10,12)});
+ trees.forEach(t=>{const px=t.x-c.x,py=t.y-c.y;if(px<-60||py<-80||px>W+60||py>H+60)return;
+   x.fillStyle='#7a4a21';x.fillRect(px-4,py,8,22*t.s);
+   x.fillStyle='#2e7d46';x.beginPath();x.arc(px,py-16*t.s,24*t.s,0,7);x.fill();
+   x.fillStyle='#43a35f';x.beginPath();x.arc(px-12*t.s,py-6*t.s,16*t.s,0,7);x.fill()});
+ cacti.forEach(t=>{const px=t.x-c.x,py=t.y-c.y;if(px<-40||py<-60||px>W+40||py>H+40)return;
+   x.fillStyle='#2f8f5b';rr(px-6,py-38*t.s,12,42*t.s,6);rr(px-20,py-26*t.s,9,20*t.s,4);rr(px+12,py-30*t.s,9,24*t.s,4);
+   x.fillStyle='#ff8fab';x.beginPath();x.arc(px,py-42*t.s,5,0,7);x.fill()});
+ rocks.forEach(t=>{const px=t.x-c.x,py=t.y-c.y;if(px<-40||py<-40||px>W+40||py>H+40)return;
+   x.fillStyle='#9a938a';x.beginPath();x.ellipse(px,py,20*t.s,13*t.s,.4,0,7);x.fill()});
+ towns.forEach(t=>{const px=t.x-c.x,py=t.y-c.y;if(px<-220||py<-160||px>W+220||py>H+160)return;
+   x.font='44px serif';x.textAlign='center';x.fillText(t.icon,px,py-66);
+   x.font='bold 25px Georgia';x.fillStyle='rgba(20,25,45,.78)';rr(px-112,py-58,224,34,17);
+   x.fillStyle='#fff';x.fillText(t.name,px,py-34);
+   x.fillStyle='#ffd166';x.font='bold 14px Georgia';x.fillText('⛽ fuel · E',px,py+58)});
+ jobs.forEach((j,i)=>{if(i<jobIdx)return;const px=j.x-c.x,py=j.y-c.y;
+   if(px<-120||py<-120||px>W+120||py>H+120)return;
+   drawCar(px,py,.6,j.car,i===jobIdx?j.what:'stranded car');
+   if(i===jobIdx){x.fillStyle='rgba(90,90,90,.65)';
+     for(let s=0;s<4;s++){x.beginPath();
+       x.arc(px+26+Math.sin(time*3+s)*7,py-30-s*17-((time*22+s*13)%22),8+s*3,0,7);x.fill()}
+     if(j.fix){x.fillStyle='rgba(0,0,0,.5)';rr(px-55,py+34,110,14,7);
+       x.fillStyle='#7bf1a8';rr(px-53,py+36,106*Math.min(1,j.fix/1.6),10,5)}}});
+ npcs.forEach(n=>{const px=n.x-c.x,py=n.y-c.y;if(px<-40||py<-60||px>W+40||py>H+60)return;
+   x.fillStyle=n.c;rr(px-9,py-22,18,24,7);x.fillStyle='#f2c49b';
+   x.beginPath();x.arc(px,py-30,9,0,7);x.fill()});
+ drawCar(truck.x-c.x,truck.y-c.y,truck.a,'#f2a541',hero.inTruck?'':'YOUR TOW TRUCK · E',true);
+ if(!hero.inTruck)drawHero(hero.x-c.x,hero.y-c.y);
+ clouds.forEach(cl=>{const px=(cl.x+time*9)%WORLD-c.x,py=cl.y-c.y;
+   x.fillStyle='rgba(255,255,255,.35)';x.beginPath();
+   x.ellipse(px,py,cl.s,cl.s*.32,0,0,7);x.fill()});
+ x.fillStyle='rgba(30,40,70,.8)';birds.forEach(b=>{const px=b.x-c.x,py=b.y-c.y;
+   x.font='16px serif';x.fillText('⌒',px,py)});
+ if(dusk>0){x.fillStyle='rgba(255,140,60,'+dusk+')';x.fillRect(0,0,W,H)}
+ // HUD
+ x.textAlign='left';x.fillStyle='rgba(18,24,44,.82)';rr(16,14,430,104,16);
+ x.fillStyle='#ffd166';x.font='bold 24px Georgia';x.fillText('🏮 Dusty Lantern County',34,48);
+ x.fillStyle='#fff';x.font='17px Georgia';
+ x.fillText('🪙 '+coins+' coins    ✅ '+done+'/'+jobs.length+' rescues',34,76);
+ x.fillText('⛽ fuel '+Math.round(fuel)+'%   '+(hero.inTruck?'🚚 driving':'🚶 on foot'),34,100);
+ x.fillStyle='rgba(18,24,44,.82)';rr(16,H-58,760,42,14);x.fillStyle='#fff';x.font='16px Georgia';
+ x.fillText(msgT>0?msg:'WASD move/drive · E truck & fuel · hold SPACE to fix · SHIFT run',32,H-31);
+ // minimap: the whole county, route and landmarks
+ const mx=W-252,my=16,ms=236/WORLD;
+ x.fillStyle='rgba(18,24,44,.88)';rr(mx-8,my-8,252,252,16);
+ x.fillStyle='#79b264';rr(mx,my,236,236,10);
+ x.strokeStyle='#57b8d6';x.lineWidth=7;x.beginPath();
+ for(let i=0;i<=20;i++){const px=mx+i*236/20,py=my+(1750+Math.sin(i*1.3)*260)*ms;
+   i?x.lineTo(px,py):x.moveTo(px,py)}x.stroke();
+ roads.forEach(r=>{x.strokeStyle='#d9c08a';x.lineWidth=3;x.beginPath();
+   x.moveTo(mx+r[0]*ms,my+r[1]*ms);x.lineTo(mx+r[2]*ms,my+r[3]*ms);x.stroke()});
+ towns.forEach(t=>{x.fillStyle=t.c;x.beginPath();x.arc(mx+t.x*ms,my+t.y*ms,6,0,7);x.fill();
+   x.fillStyle='#fff';x.font='10px Georgia';x.textAlign='center';
+   x.fillText(t.name.split(' ')[0],mx+t.x*ms,my+t.y*ms-9)});
+ if(job){x.strokeStyle='#ffb703';x.lineWidth=3;x.setLineDash([5,5]);x.beginPath();
+   x.moveTo(mx+p.x*ms,my+p.y*ms);x.lineTo(mx+job.x*ms,my+job.y*ms);x.stroke();x.setLineDash([]);
+   x.fillStyle='#ffb703';x.beginPath();x.arc(mx+job.x*ms,my+job.y*ms,8,0,7);x.fill();
+   x.fillStyle='#7a4a00';x.font='bold 12px Georgia';x.fillText('!',mx+job.x*ms,my+job.y*ms+4)}
+ x.fillStyle='#fff';x.beginPath();x.arc(mx+p.x*ms,my+p.y*ms,6,0,7);x.fill();
+ x.strokeStyle='#e4572e';x.lineWidth=3;x.stroke();
+ x.fillStyle='#ffd166';x.font='bold 14px Georgia';x.textAlign='left';
+ x.fillText('🗺 COUNTY MAP',mx,my+262-14);
+ if(mode==='title'){
+   x.fillStyle='rgba(16,22,44,.55)';x.fillRect(0,0,W,H);
+   x.textAlign='center';x.fillStyle='#ffd166';x.font='bold 74px Georgia';
+   x.fillText('DUSTY LANTERN',W/2,215);x.fillText('COUNTY',W/2,292);
+   x.fillStyle='#fff';x.font='26px Georgia';
+   x.fillText('An open-world tow-truck rescue adventure',W/2,345);
+   x.font='20px Georgia';
+   x.fillText('🏮 6 landmark towns · 🗺 golden route map · 🚚 drive or walk the whole county',W/2,398);
+   x.fillText('Fix 5 stranded cars: flat tires, dead batteries, hot radiators & more',W/2,432);
+   x.fillStyle='#e4572e';rr(W/2-190,478,380,64,32);
+   x.fillStyle='#fff';x.font='bold 28px Georgia';x.fillText('▶  CLICK / ENTER TO PLAY',W/2,520);
+   x.font='17px Georgia';x.fillText('WASD move · E enter truck / buy fuel · hold SPACE to repair',W/2,585)}
+ if(mode==='win'){
+   x.fillStyle='rgba(16,22,44,.6)';x.fillRect(0,0,W,H);x.textAlign='center';
+   x.fillStyle='#ffd166';x.font='bold 64px Georgia';x.fillText('🏆 COUNTY SAVED!',W/2,300);
+   x.fillStyle='#fff';x.font='26px Georgia';
+   x.fillText('Every stranded driver is rolling again. Coins: '+coins,W/2,360);
+   x.fillText('Refresh the page to rescue them all over again.',W/2,405)}
+}
+// Screenshot staging: ?shot=title|drive|fix|map places the hero for a real render.
+const q=new URLSearchParams(location.search),shot=q.get('shot');
+if(shot==='drive'){mode='play';hero.inTruck=true;truck.x=1500;truck.y=980;truck.a=-.5;
+ hero.x=truck.x;hero.y=truck.y;say('Job 1: Flat tire — follow the gold route!')}
+if(shot==='fix'){mode='play';hero.inTruck=true;truck.x=jobs[0].x-95;truck.y=jobs[0].y+40;truck.a=-.4;
+ hero.x=truck.x;hero.y=truck.y;jobs[0].fix=.9;say('Hold SPACE / click to fix: Flat tire — needs a spare')}
+if(shot==='town'){mode='play';hero.x=2860;hero.y=760;say('Pie Town Diner — fuel, pie, and local gossip (E)')}
+let last=performance.now();
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;update(dt);draw();requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+</script></body></html>
